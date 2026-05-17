@@ -1,0 +1,20 @@
+# Local build artefacts
+/.local/
+/.venv/
+build/
+dist/
+*.egg-info/
+src/*.egg-info/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# OS / editor
+.DS_Store
+*.swp
+
+# Local tooling
+.claude/

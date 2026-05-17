@@ -1,0 +1,132 @@
+# distmesh3d
+
+**MPI Cartesian-communicator distributed 3D arrays with ghost halos.**
+
+`distmesh3d` is a small, heavily-commented, object-oriented teaching/reference
+library that shows how to use an **MPI Cartesian communicator** to spread a 3D
+NumPy array across many processes. Each rank owns a contiguous sub-block of
+the global array padded by a configurable **ghost (halo) region**, and the
+library provides:
+
+- **Block decomposition** of a global `(NX, NY, NZ)` array over an
+  automatically-balanced Cartesian process grid.
+- **Global ↔ local index translation**, and `fetch(gi, gj, gk)` to read *any*
+  element of the global array by its global index. If the element lives on
+  another rank it is pulled with **one-sided RMA** (`MPI_Win` / `MPI_Get`),
+  with an optional warning so hidden communication is never silent.
+- **`update_ghosts()`** — halo synchronisation with the six face neighbours
+  over the Cartesian communicator.
+- **Per-direction physical boundaries**: `PERIODIC` or `ZERO_GRADIENT` for
+  each axis, **defaulting to periodic**. Periodic axes are wrapped by the
+  communicator itself; zero-gradient axes get edge-replicated ghosts.
+
+Everything that needs compilation (MPICH, mpi4py) is built **from source**
+and tracked as a git submodule, so the environment is fully reproducible.
+
+## Layout
+
+```
+src/distmesh3d/
+  decomposition.py   pure block-partition math (no MPI; unit-tested serially)
+  boundary.py        BoundaryCondition / BoundarySpec (default: periodic)
+  topology.py        CartesianTopology — wraps MPI_Cart_create/shift
+  distarray.py       DistributedArray3D — halo exchange + RMA fetch
+examples/demo_cartesian.py   end-to-end demo (run under mpiexec)
+tests/                       serial + MPI test suites
+extern/mpich, extern/mpi4py  git submodules, compiled from source
+scripts/bootstrap.sh         one-shot environment setup
+```
+
+## Setup
+
+Prerequisites: `git`, `uv`, a C toolchain, and autotools
+(`autoconf`/`automake`/`libtool`; on macOS GNU libtoolize is `glibtoolize`,
+which the bootstrap detects).
+
+```bash
+git clone --recurse-submodules <repo-url> distmesh3d
+cd distmesh3d
+bash scripts/bootstrap.sh
+```
+
+`bootstrap.sh` fetches the submodules, **compiles MPICH from source** into
+`./.local/mpich`, creates a Python **3.14** `uv` virtual environment
+(`uv venv --python 3.14 --seed`), builds **mpi4py from the submodule against
+that MPICH**, and installs `distmesh3d` with its dev tools. It is idempotent:
+re-running skips an already-built MPICH (and CI caches `./.local/mpich`).
+
+> ⚠️ Building MPICH from a git tag runs autotools and pulls MPICH's own
+> nested submodules; the **first** build takes ~15–30 minutes. It is cached
+> afterwards locally and in CI.
+
+`mpi4py` is deliberately **not** a PyPI dependency — pip must never pull a
+wheel linked against a different MPI. It is only ever built from
+`extern/mpi4py` against the MPICH compiled here.
+
+After bootstrap, in each new shell:
+
+```bash
+source .venv/bin/activate
+export PATH="$PWD/.local/mpich/bin:$PATH"
+```
+
+## Usage
+
+```python
+from mpi4py import MPI
+from distmesh3d import DistributedArray3D, BoundarySpec, BoundaryCondition
+
+# Periodic x & z, zero-gradient y; 2-cell halo; default dtype float64.
+bc = BoundarySpec(y=BoundaryCondition.ZERO_GRADIENT)
+
+with DistributedArray3D((64, 64, 64), ghost=2, boundary=bc) as arr:
+    # Fill this rank's interior using its global offsets.
+    arr.local[...] = 0.0
+
+    arr.update_ghosts()          # exchange halos + apply physical BCs
+
+    # Read any global element; pulled via MPI_Get if remote (warns).
+    value = arr.fetch(63, 63, 63)
+    owner = arr.owner_rank(63, 63, 63)
+```
+
+Run the demo (verifies a distributed 7-point Laplacian against a serial
+reference and shows a remote fetch warning):
+
+```bash
+mpiexec -n 8 python examples/demo_cartesian.py
+```
+
+## Testing & linting
+
+```bash
+make test-serial   # pure-math unit tests (no MPI)
+make test-mpi      # mpiexec -n 8 python -m pytest tests/test_mpi.py
+make demo          # the end-to-end demo
+make lint          # pre-commit (black + hygiene hooks)
+```
+
+CI (`.github/workflows/ci.yml`) runs a fast **lint** job (`pre-commit` /
+`black`) and a **test** job that builds the cached MPICH submodule, builds
+mpi4py against it, and runs the serial + MPI suites and the demo.
+
+## Design notes
+
+- **Cartesian topology** (`topology.py`): `MPI.Compute_dims` balances the
+  process grid; `Create_cart` is given the per-axis periodicity from the
+  `BoundarySpec`, so periodic wrap-around is handled by MPI itself and the
+  same `Sendrecv` halo exchange works for periodic and interior faces alike.
+- **Halo exchange** (`update_ghosts`): per axis, interior face slabs are
+  copied into contiguous scratch buffers and traded with the `+`/`-` face
+  neighbours via `MPI_Sendrecv`. At a non-periodic global edge `Cart_shift`
+  yields `MPI_PROC_NULL` (a no-op), after which `ZERO_GRADIENT` replicates
+  the nearest interior plane into the ghost cells.
+- **Remote fetch** (`fetch`): an `MPI.Win` exposes each rank's padded
+  buffer; the owner of a global index is found from the pure decomposition
+  math, the value is read with a shared-lock `MPI_Get`, and a `UserWarning`
+  is raised when (and only when) the access is remote.
+
+## License
+
+MIT — see [LICENSE](LICENSE). © 2026 Alankar Dutta
+(`dutta.alankar@gmail.com`).

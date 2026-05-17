@@ -1,0 +1,8 @@
+[submodule "extern/mpi4py"]
+	path = extern/mpi4py
+	url = https://github.com/mpi4py/mpi4py
+	branch = 4.1.2
+[submodule "extern/mpich"]
+	path = extern/mpich
+	url = https://github.com/pmodels/mpich
+	branch = v4.3.2

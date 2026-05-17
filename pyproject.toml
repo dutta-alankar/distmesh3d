@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "distmesh3d"
+version = "0.1.0"
+description = "MPI Cartesian-communicator distributed 3D NumPy arrays with ghost halos"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.14"
+authors = [{ name = "dutta-alankar", email = "dutta.alankar@gmail.com" }]
+keywords = ["mpi", "mpi4py", "cartesian", "domain-decomposition", "halo", "ghost-cells"]
+
+# NOTE: mpi4py is intentionally NOT listed here.  It is built from the
+# `extern/mpi4py` submodule against the locally compiled MPICH so that pip
+# never silently pulls a wheel linked to a different MPI.  See README.
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pre-commit>=3.7", "black>=24.4"]
+
+[project.urls]
+Homepage = "https://github.com/dutta-alankar/distmesh3d"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.black]
+line-length = 79
+# Formatting target only (the pinned black supports up to py313); the
+# package still *runs* on >=3.14 per [project].requires-python.
+target-version = ["py313"]
+
+[tool.pytest.ini_options]
+# Serial suites by default; the MPI suite is launched explicitly via mpiexec.
+testpaths = ["tests"]
+addopts = "-q"
