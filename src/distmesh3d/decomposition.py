@@ -84,3 +84,22 @@ def local_offset(global_idx: int, global_n: int, nprocs: int) -> int:
     coord = owner_coord(global_idx, global_n, nprocs)
     start, _ = block_extent(global_n, nprocs, coord)
     return global_idx - start
+
+
+def global_index(
+    local_off: int, global_n: int, nprocs: int, coord: int
+) -> int:
+    """Return the global index of an interior-local offset on ``coord``.
+
+    Exact inverse of :func:`local_offset` along a single axis: given the
+    block owned by ``coord`` and a 0-based offset ``local_off`` into that
+    block's *interior* (no ghost padding), return the corresponding global
+    index.  ``local_off`` must lie inside the block.
+    """
+    start, count = block_extent(global_n, nprocs, coord)
+    if not 0 <= local_off < count:
+        raise IndexError(
+            f"local offset {local_off} out of range [0, {count}) "
+            f"for coord {coord}"
+        )
+    return start + local_off

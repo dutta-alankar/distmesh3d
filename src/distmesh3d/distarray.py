@@ -28,7 +28,7 @@ import numpy as np
 from mpi4py import MPI
 
 from .boundary import BoundaryCondition, BoundarySpec
-from .decomposition import block_extent, owner_coord
+from .decomposition import block_extent, global_index, owner_coord
 from .topology import CartesianTopology
 
 
@@ -171,6 +171,83 @@ class DistributedArray3D:
             )
             local.append((gidx - ostart) + g)
         return owner, tuple(local)
+
+    def _block(self, rank):
+        """Return ``(coords, starts, counts)`` for ``rank`` (or self)."""
+        if rank is None:
+            return self.topo.coords, self._starts, self._counts
+        coords = self.topo.coords_of(rank)
+        starts, counts = [], []
+        for axis in range(3):
+            s, c = block_extent(
+                self.global_shape[axis],
+                self.topo.dims[axis],
+                coords[axis],
+            )
+            starts.append(s)
+            counts.append(c)
+        return coords, tuple(starts), tuple(counts)
+
+    def block_start(self, rank: int | None = None):
+        """Global index of the first interior element owned by ``rank``.
+
+        ``rank=None`` (default) means this rank.  Together with
+        :meth:`block_shape` this describes any rank's interior placement
+        in the global array.
+        """
+        return self._block(rank)[1]
+
+    def block_shape(self, rank: int | None = None):
+        """Interior block shape owned by ``rank`` (``None`` = this rank)."""
+        return self._block(rank)[2]
+
+    def local_to_global(
+        self,
+        li: int,
+        lj: int,
+        lk: int,
+        rank: int | None = None,
+        ghost: bool = False,
+    ):
+        """Translate a local index on ``rank`` to its global index.
+
+        This is the inverse of :meth:`global_to_local`.
+
+        Parameters
+        ----------
+        li, lj, lk:
+            The local index on ``rank``.
+        rank:
+            Which rank's local array the index refers to.  ``None``
+            (default) means this rank.
+        ghost:
+            If ``False`` (default) ``(li, lj, lk)`` are *interior-local*
+            coordinates (0-based, no ghost padding).  If ``True`` they are
+            *padded-buffer* coordinates exactly as returned by
+            :meth:`global_to_local` (ghost offset included); the cell must
+            still be an interior cell -- a pure halo cell has no single
+            unambiguous global index (it is a copy of another rank's cell,
+            possibly periodically wrapped) and raises ``IndexError``.
+
+        Returns
+        -------
+        (gi, gj, gk):
+            The corresponding global index.
+        """
+        coords, _, _ = self._block(rank)
+        g = self.ghost if ghost else 0
+        result = []
+        for axis, lidx in enumerate((li, lj, lk)):
+            interior_off = lidx - g
+            result.append(
+                global_index(
+                    interior_off,
+                    self.global_shape[axis],
+                    self.topo.dims[axis],
+                    coords[axis],
+                )
+            )
+        return tuple(result)
 
     # --- one-sided remote fetch ------------------------------------------
 

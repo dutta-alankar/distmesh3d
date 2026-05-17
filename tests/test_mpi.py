@@ -131,3 +131,43 @@ def test_remote_fetch_value_and_warning():
             arr.fetch(*target, warn_on_comm=False)
         assert len(caught) == 0
     comm.Barrier()
+
+
+def test_local_to_global_inverts_global_to_local():
+    """local_to_global is the exact inverse of global_to_local, any rank."""
+    comm = MPI.COMM_WORLD
+    with DistributedArray3D(SHAPE, ghost=2, boundary=BoundarySpec()) as arr:
+        # Every global cell -> (owner, padded-local) -> back to global,
+        # for the owning rank (exercises arbitrary ranks, not just self).
+        for gi in range(SHAPE[0]):
+            for gj in range(SHAPE[1]):
+                for gk in range(SHAPE[2]):
+                    owner, (li, lj, lk) = arr.global_to_local(gi, gj, gk)
+                    back = arr.local_to_global(
+                        li, lj, lk, rank=owner, ghost=True
+                    )
+                    assert back == (gi, gj, gk)
+
+        # Interior-local coords on THIS rank round-trip too.
+        nx, ny, nz = arr.local_shape
+        sx, sy, sz = arr.starts
+        for li in range(nx):
+            for lj in range(ny):
+                gi, gj, gk = arr.local_to_global(li, lj, 0)
+                assert (gi, gj, gk) == (sx + li, sy + lj, sz)
+                # ...and is_local agrees for our own interior cells.
+                assert arr.is_local(gi, gj, gk)
+
+        # block_start / block_shape are consistent for every rank.
+        for r in range(arr.topo.size):
+            st = arr.block_start(r)
+            sh = arr.block_shape(r)
+            corner = arr.local_to_global(0, 0, 0, rank=r)
+            assert corner == st
+            far = arr.local_to_global(sh[0] - 1, sh[1] - 1, sh[2] - 1, rank=r)
+            assert far == tuple(s + n - 1 for s, n in zip(st, sh))
+
+        # A pure halo cell has no unambiguous global index.
+        with pytest.raises(IndexError):
+            arr.local_to_global(0, 0, 0, ghost=True)  # ghost corner
+    comm.Barrier()

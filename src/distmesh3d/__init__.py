@@ -12,7 +12,12 @@ Public API
 """
 
 from .boundary import AxisBoundary, BoundaryCondition, BoundarySpec
-from .decomposition import block_extent, local_offset, owner_coord
+from .decomposition import (
+    block_extent,
+    global_index,
+    local_offset,
+    owner_coord,
+)
 from .distarray import DistributedArray3D
 from .topology import CartesianTopology
 
@@ -27,5 +32,6 @@ __all__ = [
     "block_extent",
     "owner_coord",
     "local_offset",
+    "global_index",
     "__version__",
 ]
