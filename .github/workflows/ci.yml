@@ -54,6 +54,9 @@ jobs:
       - name: Bootstrap (build MPICH if not cached, venv, build mpi4py)
         run: bash scripts/bootstrap.sh
         env:
+          # CI deliberately builds the bundled MPICH from source (cached),
+          # rather than picking up any system MPI on the runner.
+          DISTMESH3D_MPI: submodule
           # Skip the MPICH rebuild when the cache restored .local/mpich.
           DISTMESH3D_SKIP_MPICH_BUILD: ${{ steps.cache-mpich.outputs.cache-hit == 'true' && '1' || '0' }}
 

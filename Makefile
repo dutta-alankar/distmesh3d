@@ -1,8 +1,14 @@
 # Convenience targets.  Assumes `bash scripts/bootstrap.sh` has been run and
 # the venv is active (or run `make` from a shell where it is).
 MPI_RANKS ?= 8
+
+# If the bundled MPICH was built (submodule mode), put it first on PATH.
+# When a system MPI is used it is already on PATH and this dir is absent,
+# so we only prepend it when it actually exists.
 MPICH_BIN := $(CURDIR)/.local/mpich/bin
+ifneq ($(wildcard $(MPICH_BIN)/mpiexec),)
 export PATH := $(MPICH_BIN):$(PATH)
+endif
 
 .PHONY: bootstrap test test-serial test-mpi demo lint format clean
 
