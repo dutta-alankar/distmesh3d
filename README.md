@@ -111,8 +111,11 @@ Extra knobs:
 > **first** build takes ~15–30 minutes (cached afterwards). Using an
 > already-installed system MPI skips this entirely.
 
-CI (`.github/workflows/ci.yml`) pins `DISTMESH3D_MPI=submodule` so it
-always tests against the reproducible, cached from-source MPICH.
+CI (`.github/workflows/ci.yml`) on every push/PR uses a **pre-built MPICH
+binary** (apt) for fast feedback (`DISTMESH3D_MPI=system`); the
+reproducible **from-source MPICH submodule build**
+(`DISTMESH3D_MPI=submodule`, cached) runs **only when a GitHub release is
+published**. mpi4py is built from its submodule in both cases.
 
 **After bootstrap**, in each new shell:
 
@@ -159,9 +162,12 @@ make demo          # the end-to-end demo
 make lint          # pre-commit (black + hygiene hooks)
 ```
 
-CI (`.github/workflows/ci.yml`) runs a fast **lint** job (`pre-commit` /
-`black`) and a **test** job that builds the cached MPICH submodule, builds
-mpi4py against it, and runs the serial + MPI suites and the demo.
+CI (`.github/workflows/ci.yml`) has three jobs: a fast **lint** job
+(`pre-commit` / `black`, always); a **test** job on every push/PR that
+uses a pre-built apt MPICH binary (mpi4py from submodule) and runs the
+serial + MPI suites and the demo; and a **release-build** job that, only
+when a GitHub release is published, compiles the MPICH submodule from
+source (cached) and reruns the full suite against it.
 
 ## Design notes
 
