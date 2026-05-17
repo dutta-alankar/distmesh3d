@@ -20,8 +20,12 @@ library provides:
   each axis, **defaulting to periodic**. Periodic axes are wrapped by the
   communicator itself; zero-gradient axes get edge-replicated ghosts.
 
-Everything that needs compilation (MPICH, mpi4py) is built **from source**
-and tracked as a git submodule, so the environment is fully reproducible.
+By default the build uses **whatever MPI the system already provides**
+(MPICH, Open MPI, MVAPICH, Intel MPI, …); a bundled MPICH submodule is
+compiled from source only as a fallback or on explicit request.
+**mpi4py is always built from its submodule** against the selected MPI, so
+the bindings stay reproducible and ABI-matched. See
+[Choosing the MPI implementation](#choosing-the-mpi-implementation).
 
 ## Layout
 
@@ -46,53 +50,66 @@ scripts/bootstrap.sh         one-shot environment setup
   (`autoconf`/`automake`/`libtool`; on macOS GNU libtoolize is
   `glibtoolize`, which the bootstrap detects).
 
-**Quick start**
+**Quick start** (uses whatever MPI your system already provides):
 
 ```bash
 git clone --recurse-submodules <repo-url> distmesh3d
 cd distmesh3d
-bash scripts/bootstrap.sh        # auto-detects an MPI; see modes below
+bash scripts/bootstrap.sh        # auto-detects the system MPI
 ```
 
-`bootstrap.sh` then: fetches the needed submodule(s), provides MPI
+`bootstrap.sh` then: fetches the needed submodule(s), selects an MPI
 (see below), creates a Python **3.14** `uv` venv
 (`uv venv --python 3.14 --seed`), builds **mpi4py from the
-`extern/mpi4py` submodule** against the chosen MPI, and installs
+`extern/mpi4py` submodule** against the selected MPI, and installs
 `distmesh3d` with its dev tools. It is idempotent (re-running skips an
 already-built MPICH; CI caches `./.local/mpich`).
 
 ### Choosing the MPI implementation
 
-The MPI library is selectable via the `DISTMESH3D_MPI` environment
-variable. **mpi4py is always built from the submodule** regardless of the
-choice (pip must never pull a wheel linked to a different MPI).
+**By default the build uses whatever MPI the system already provides** —
+MPICH, **Open MPI**, **MVAPICH**, **Intel MPI**, Cray MPICH, etc. Any of
+these is detected through its `mpicc` wrapper (on `PATH` or via `$MPICC`);
+the bundled MPICH submodule is compiled **only as a fallback** when no
+system MPI exists, or when you explicitly ask for the local from-source
+build. The vendor that was found is printed during bootstrap.
+
+**mpi4py is always built from the `extern/mpi4py` submodule** against the
+selected MPI, so the bindings are ABI-matched and pip never pulls a wheel
+linked to a different MPI.
+
+Selection is controlled by the `DISTMESH3D_MPI` environment variable:
 
 | `DISTMESH3D_MPI` | Behaviour |
 |---|---|
-| `auto` *(default)* | Use a **pre-available system MPI** if an `mpicc` is on `PATH` (or `$MPICC`); **otherwise build the bundled MPICH submodule** from source. |
-| `system` | **Require** a pre-available system MPI; fail with an error if none is found. Set `$MPICC` to pick a specific wrapper. |
-| `submodule` | **Always build** the bundled MPICH (`extern/mpich`, pinned `v4.3.2`) from source, ignoring any system MPI. |
+| `auto` *(default)* | Use the **system MPI of any vendor** if an `mpicc` is on `PATH` (or `$MPICC`). **Only if none is found** is the bundled MPICH submodule built from source. |
+| `system` | **Require** a system MPI (any vendor); fail with a clear error if none is found. Set `$MPICC` to pick a specific wrapper. |
+| `submodule` *(alias: `local`)* | Ignore any system MPI and **always build the bundled MPICH** (`extern/mpich`, pinned `v4.3.2`) from source — the reproducible, self-contained build. |
 
 ```bash
-# Use whatever MPI is already installed, else build the submodule:
+# Default: use the installed MPI (MPICH/Open MPI/MVAPICH/Intel/...),
+# fall back to building the submodule only if there is none:
 bash scripts/bootstrap.sh
 
-# Force the system MPI (and pick a specific compiler wrapper):
-DISTMESH3D_MPI=system MPICC=/opt/homebrew/bin/mpicc bash scripts/bootstrap.sh
+# Require a system MPI, choosing a specific wrapper (e.g. Open MPI):
+DISTMESH3D_MPI=system MPICC=/usr/bin/mpicc bash scripts/bootstrap.sh
 
-# Force a reproducible from-source MPICH build:
-DISTMESH3D_MPI=submodule bash scripts/bootstrap.sh
+# Force the reproducible from-source MPICH build (ignore system MPI):
+DISTMESH3D_MPI=submodule bash scripts/bootstrap.sh   # or DISTMESH3D_MPI=local
 ```
 
-Extra knobs: `MPICC` selects an explicit compiler wrapper in
-`auto`/`system` modes; `DISTMESH3D_SKIP_MPICH_BUILD=1` skips the submodule
-MPICH compile when a prior `./.local/mpich` build is present (used by the
-CI cache).
+Extra knobs:
 
-> ⚠️ When MPICH **is** built from source, the git checkout runs autotools
-> and pulls MPICH's own nested submodules; the **first** build takes
-> ~15–30 minutes. It is cached afterwards locally and in CI. Choosing a
-> system MPI (`auto` with one installed, or `system`) skips this entirely.
+- `MPICC` — explicit MPI C-compiler wrapper for `auto`/`system` modes
+  (works with any vendor's wrapper, e.g. Open MPI's `mpicc`,
+  Intel's `mpiicc`/`mpicc`).
+- `DISTMESH3D_SKIP_MPICH_BUILD=1` — skip the submodule MPICH compile when
+  a prior `./.local/mpich` build is present (used by the CI cache).
+
+> ⚠️ The bundled-MPICH path (fallback, or `submodule`/`local`) runs
+> autotools on a git checkout and pulls MPICH's nested submodules; the
+> **first** build takes ~15–30 minutes (cached afterwards). Using an
+> already-installed system MPI skips this entirely.
 
 CI (`.github/workflows/ci.yml`) pins `DISTMESH3D_MPI=submodule` so it
 always tests against the reproducible, cached from-source MPICH.

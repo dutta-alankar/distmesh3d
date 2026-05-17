@@ -10,20 +10,29 @@
 #   5. install distmesh3d (editable) + dev tools
 #
 # MPI selection -- environment variable DISTMESH3D_MPI:
-#   auto       (default) use a pre-available system MPI if an `mpicc` is
-#              found on PATH (or via $MPICC); otherwise build the bundled
-#              MPICH submodule from source.
-#   system     require a pre-available system MPI; fail if none is found.
-#              (Set $MPICC to point at a specific compiler wrapper.)
-#   submodule  always build the bundled MPICH submodule from source,
-#              ignoring any system MPI.
+#   auto       (default) use WHATEVER MPI the system already provides --
+#              MPICH, Open MPI, MVAPICH, Intel MPI, Cray MPICH, ... -- as
+#              long as an `mpicc` is found on PATH (or via $MPICC).
+#              Only if NO system MPI is found is the bundled MPICH
+#              submodule built from source as a fallback.
+#   system     require a pre-available system MPI (any vendor); fail if
+#              none is found.  (Set $MPICC to choose a specific wrapper.)
+#   submodule  (alias: `local`) ignore any system MPI and always build the
+#              bundled MPICH submodule from source -- the reproducible,
+#              self-contained "local MPI" build.
+#
+# So: the system MPI is used by default and the in-tree MPICH is built
+# only when MPI is unavailable, or when explicitly requested with
+# DISTMESH3D_MPI=submodule (a.k.a. `local`).
 #
 # mpi4py is ALWAYS built from the extern/mpi4py submodule, regardless of
-# which MPI is selected, so the Python bindings are always source-built.
+# which MPI is selected, so the Python bindings are always source-built
+# and ABI-matched to exactly the MPI chosen here.
 #
 # Other environment variables:
 #   MPICC                          explicit C MPI compiler wrapper to use
-#                                  (honoured in `auto`/`system` modes).
+#                                  (honoured in `auto`/`system` modes; works
+#                                  for any vendor's wrapper).
 #   DISTMESH3D_SKIP_MPICH_BUILD=1  skip the submodule MPICH compile when a
 #                                  prior build is present (e.g. CI cache hit).
 # ---------------------------------------------------------------------------
@@ -46,41 +55,73 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# Decide which MPI to use.
+# Identify any system MPI (vendor-agnostic).
+#
+# Every common MPI -- MPICH, Open MPI, MVAPICH, Intel MPI, Cray MPICH --
+# ships an `mpicc` compiler wrapper, so its presence (on PATH or via
+# $MPICC) is what "a system MPI is available" means here.  We additionally
+# probe the vendor purely for informative logging; detection never blocks
+# the build.
 # ---------------------------------------------------------------------------
 SYS_MPICC="${MPICC:-$(command -v mpicc 2>/dev/null || true)}"
 
+detect_mpi_vendor() {
+  # $1 = path to an mpicc wrapper.  Echoes a human-readable vendor string.
+  local cc="$1"
+  if "$cc" --showme:version >/dev/null 2>&1; then
+    echo "Open MPI ($("$cc" --showme:version 2>&1 | tr -d '\n'))"
+  elif "$cc" -show 2>/dev/null | grep -qi 'intel\|impi'; then
+    echo "Intel MPI"
+  elif command -v mpichversion >/dev/null 2>&1 && \
+       "$cc" -show 2>/dev/null | grep -qi mpich; then
+    echo "MPICH ($(mpichversion 2>/dev/null | head -1 | tr -s ' '))"
+  elif command -v mpichversion >/dev/null 2>&1; then
+    echo "MPICH-family / MVAPICH ($(mpichversion 2>/dev/null | head -1))"
+  elif "$cc" --version >/dev/null 2>&1; then
+    echo "system MPI ($("$cc" --version 2>&1 | head -1))"
+  else
+    echo "system MPI (vendor undetermined)"
+  fi
+}
+
 case "$MPI_MODE" in
   auto)
-    if [[ -n "$SYS_MPICC" ]]; then
-      USE_SUBMODULE=0
-    else
-      USE_SUBMODULE=1
-    fi
+    [[ -n "$SYS_MPICC" ]] && USE_SUBMODULE=0 || USE_SUBMODULE=1
     ;;
   system)
     if [[ -z "$SYS_MPICC" ]]; then
-      echo "ERROR: DISTMESH3D_MPI=system but no system MPI found." >&2
-      echo "       Put an 'mpicc' on PATH or set \$MPICC, or use" >&2
-      echo "       DISTMESH3D_MPI=auto / submodule." >&2
+      echo "ERROR: DISTMESH3D_MPI=system but no system MPI was found." >&2
+      echo "       Install any MPI (MPICH / Open MPI / MVAPICH / Intel" >&2
+      echo "       MPI / ...) so that 'mpicc' is on PATH, or set \$MPICC," >&2
+      echo "       or use DISTMESH3D_MPI=auto (falls back to the bundled" >&2
+      echo "       MPICH) or DISTMESH3D_MPI=submodule." >&2
       exit 1
     fi
     USE_SUBMODULE=0
     ;;
-  submodule)
+  submodule | local)
+    # `local` is an accepted alias for the from-source bundled build.
     USE_SUBMODULE=1
     ;;
   *)
     echo "ERROR: invalid DISTMESH3D_MPI='$MPI_MODE'" >&2
-    echo "       expected one of: auto | system | submodule" >&2
+    echo "       expected one of: auto | system | submodule (alias local)" >&2
     exit 1
     ;;
 esac
 
 if [[ "$USE_SUBMODULE" == "1" ]]; then
-  echo "==> MPI mode: '$MPI_MODE' -> building bundled MPICH submodule"
+  if [[ -n "$SYS_MPICC" ]]; then
+    echo "==> MPI mode '$MPI_MODE': ignoring system MPI ($SYS_MPICC),"
+    echo "    building the bundled MPICH submodule from source"
+  else
+    echo "==> MPI mode '$MPI_MODE': no system MPI -> building bundled"
+    echo "    MPICH submodule from source"
+  fi
 else
-  echo "==> MPI mode: '$MPI_MODE' -> using pre-available MPI: $SYS_MPICC"
+  echo "==> MPI mode '$MPI_MODE': using system MPI"
+  echo "    mpicc:  $SYS_MPICC"
+  echo "    vendor: $(detect_mpi_vendor "$SYS_MPICC")"
 fi
 
 # ---------------------------------------------------------------------------
@@ -129,13 +170,20 @@ if [[ "$USE_SUBMODULE" == "1" ]]; then
   CHOSEN_MPICC="$MPICH_PREFIX/bin/mpicc"
   MPI_BINDIR="$MPICH_PREFIX/bin"
 else
-  echo "==> [2/5] Using pre-available MPI (no compile)"
-  CHOSEN_MPICC="$SYS_MPICC"
+  echo "==> [2/5] Using pre-available system MPI (no compile)"
+  # Resolve to an absolute path so a bare $MPICC (e.g. "mpicc") still
+  # yields a correct bin directory for PATH/launcher purposes.
+  CHOSEN_MPICC="$(command -v "$SYS_MPICC" 2>/dev/null || echo "$SYS_MPICC")"
   MPI_BINDIR="$(cd "$(dirname "$CHOSEN_MPICC")" && pwd)"
+  # Sanity-check the wrapper actually runs (any vendor's --version works).
+  if ! "$CHOSEN_MPICC" --version >/dev/null 2>&1; then
+    echo "ERROR: '$CHOSEN_MPICC' is not a working MPI C compiler." >&2
+    echo "       Fix \$MPICC / PATH, or use DISTMESH3D_MPI=submodule." >&2
+    exit 1
+  fi
 fi
 
 echo "    mpicc: $CHOSEN_MPICC"
-"$CHOSEN_MPICC" -show >/dev/null 2>&1 || true
 
 # ---------------------------------------------------------------------------
 echo "==> [3/5] Creating Python 3.14 virtual environment (uv, --seed)"
